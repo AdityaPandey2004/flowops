@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: flowops-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flowops
+      POSTGRES_PASSWORD: flowops_dev_password
+      POSTGRES_DB: flowops
+    ports:
+      - "5432:5432"
+    volumes:
+      - flowops_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flowops -d flowops"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  flowops_postgres_data:

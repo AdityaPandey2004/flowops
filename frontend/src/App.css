@@ -1,0 +1,823 @@
+/* ==========================================================================
+   FlowOps — "Ledger"
+   All values come from the tokens in index.css. One rule per concern, in
+   source order: shell, top bar, panels, library, editor, React Flow, nodes,
+   inspector, responsive.
+   ========================================================================== */
+
+#root {
+  width: 100%;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 560px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+/* ---------- Shared controls ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: 34px;
+  padding: 0 var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.btn-danger {
+  background: transparent;
+  color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-wash);
+  border-color: var(--danger);
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.icon-button:hover {
+  background: var(--sunken);
+}
+
+.tag {
+  padding: 1px var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.glyph {
+  flex: none;
+}
+
+/* ---------- Top bar ---------- */
+
+.topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-5);
+  height: var(--topbar-h);
+  padding: 0 var(--s-6);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  color: var(--ink);
+}
+
+.brand-square {
+  stroke: currentColor;
+}
+
+.brand-curve {
+  stroke: var(--accent);
+}
+
+.brand-name {
+  font-family: var(--font-serif);
+  font-size: var(--text-2xl);
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.draft-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-right: var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
+
+/* A hollow square: nothing has been saved */
+.draft-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--ink-3);
+}
+
+.action-slot {
+  display: inline-flex;
+}
+
+/* ---------- Workspace and panels ---------- */
+
+.workspace {
+  display: grid;
+  flex: 1;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--inspector-w);
+  min-height: 0;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+
+.sidebar {
+  border-right: 1px solid var(--line);
+}
+
+.inspector {
+  border-left: 1px solid var(--line);
+}
+
+.panel-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--bar-h);
+  padding: 0 var(--s-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: 400;
+  letter-spacing: -0.005em;
+}
+
+/* ---------- Node library ---------- */
+
+.search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-2);
+  height: 36px;
+  margin: var(--s-4) var(--s-4) var(--s-2);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.search input::placeholder {
+  color: var(--ink-3);
+}
+
+.library {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--s-4) var(--s-4);
+  overflow-y: auto;
+}
+
+.library-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.library-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.library-item {
+  display: grid;
+  grid-template-columns: 16px 1fr 16px;
+  align-items: start;
+  gap: var(--s-3);
+  width: 100%;
+  padding: var(--s-3) var(--s-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  text-align: left;
+  transition: background 120ms ease;
+}
+
+.library-item:hover {
+  background: var(--sunken);
+}
+
+/* Optical alignment of the glyph with the first line of text */
+.library-item .glyph {
+  margin-top: 2px;
+}
+
+.library-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.library-copy strong {
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+
+.library-copy span {
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
+
+.library-add {
+  margin-top: 2px;
+  color: var(--ink-3);
+  opacity: 0.6;
+}
+
+.library-item:hover .library-add,
+.library-item:focus-visible .library-add {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.library-empty {
+  margin: var(--s-4) var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+/* ---------- Editor ---------- */
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--bar-h);
+  padding: 0 var(--s-5);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.editor-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--text-base);
+}
+
+.editor-title strong {
+  font-weight: 600;
+}
+
+.editor-stats {
+  display: flex;
+  gap: var(--s-5);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--paper);
+}
+
+.canvas-hint {
+  position: absolute;
+  z-index: 5;
+  bottom: var(--s-4);
+  left: 50%;
+  max-width: calc(100% - 400px);
+  padding: var(--s-1) var(--s-3);
+  transform: translateX(-50%);
+  background: var(--paper);
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* ---------- React Flow: canvas, edges, handles, chrome ---------- */
+
+.react-flow {
+  background: var(--paper);
+  font-family: var(--font-sans);
+}
+
+/* The node wrapper stays unstyled. The visible card is .flow-node, so there
+   is exactly one box per node. Only the keyboard focus ring is handled here. */
+.react-flow__node:focus,
+.react-flow__node:focus-visible {
+  outline: none;
+}
+
+.react-flow__node:focus-visible > .flow-node {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Connections are Bezier curves; only colour and weight are set here. */
+.react-flow .react-flow__edge-path {
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+
+.react-flow .react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--ink-2);
+}
+
+.react-flow .react-flow__edge.selected .react-flow__edge-path,
+.react-flow .react-flow__edge:focus .react-flow__edge-path,
+.react-flow .react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.react-flow .react-flow__connection-path {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.react-flow .react-flow__edge-text {
+  fill: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.react-flow .react-flow__edge-textbg {
+  fill: var(--paper);
+  stroke: none;
+}
+
+/* Ports are small squares */
+.react-flow .react-flow__handle {
+  width: 9px;
+  height: 9px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1.5px solid var(--ink-2);
+  border-radius: 1px;
+}
+
+.react-flow .react-flow__handle:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.react-flow .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+.react-flow .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.react-flow .react-flow__controls-button:last-child {
+  border-bottom: 0;
+}
+
+.react-flow .react-flow__controls-button:hover {
+  background: var(--sunken);
+}
+
+.react-flow .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+/* ---------- Workflow node ---------- */
+
+.flow-node {
+  position: relative;
+  width: 224px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink);
+  transition: border-color 120ms ease;
+}
+
+/* A trigger is where a workflow starts, so it carries a heavier top edge. */
+.flow-node[data-kind="trigger"] {
+  border-top: 3px solid var(--ink);
+}
+
+.flow-node.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.flow-node__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4) 0;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.flow-node.is-selected .flow-node__head {
+  color: var(--accent);
+}
+
+.flow-node__name {
+  padding: var(--s-1) var(--s-4) var(--s-4);
+  overflow: hidden;
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Condition outputs: each port row spans the node, so its handle sits on the
+   node's right edge, level with its label. */
+.flow-node__ports {
+  border-top: 1px solid var(--line);
+}
+
+.flow-node__port {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--s-2) var(--s-4);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.flow-node__port + .flow-node__port {
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- Inspector ---------- */
+
+.inspector-body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--s-5);
+  overflow-y: auto;
+}
+
+.inspector-kind {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.inspector-name {
+  margin: var(--s-2) 0 var(--s-1);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.inspector-desc {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.rule {
+  height: 1px;
+  margin: var(--s-5) 0;
+  border: 0;
+  background: var(--line);
+}
+
+.field-label {
+  display: block;
+  margin: 0 0 var(--s-2);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.input + .field-label {
+  margin-top: var(--s-4);
+}
+
+.input {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.readonly {
+  padding: var(--s-2) var(--s-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.inspector-note {
+  margin: var(--s-4) 0 0;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.inspector-empty {
+  padding: var(--s-6) var(--s-5);
+}
+
+.inspector-empty strong {
+  display: block;
+  margin-bottom: var(--s-1);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.inspector-empty p {
+  max-width: 28ch;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+/* ---------- Authentication & workflow controls ---------- */
+
+.auth-stage {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  padding: var(--s-6);
+  background: var(--paper);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 380px;
+  padding: var(--s-6);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.auth-card__head {
+  margin-bottom: var(--s-5);
+}
+
+.auth-card__title {
+  margin: 0 0 var(--s-1);
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.auth-card__subtitle {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.auth-submit {
+  width: 100%;
+  margin-top: var(--s-5);
+}
+
+.auth-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.link-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.status-banner {
+  margin-bottom: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.status-banner--error {
+  background: var(--danger-wash);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
+
+.user-email {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.workflow-name-input {
+  min-width: 160px;
+  max-width: 240px;
+  height: 30px;
+  padding: 0 var(--s-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.workflow-name-input:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.workflow-name-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.workflow-select {
+  height: 30px;
+  max-width: 190px;
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+
+.workflow-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.editor-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-5);
+  background: var(--danger-wash);
+  border-bottom: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: var(--text-xs);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 1000px) {
+  .workspace {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .inspector,
+  .canvas-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 650px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar,
+  .draft-status,
+  .editor-stats {
+    display: none;
+  }
+
+  .topbar {
+    padding: 0 var(--s-4);
+  }
+}
