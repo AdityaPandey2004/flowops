@@ -1,4 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 
 import {
   ReactFlow,
@@ -31,9 +38,12 @@ import {
   getCurrentUser,
   getStoredToken,
   getWorkflow,
+  getWorkflowRun,
+  listWorkflowRuns,
   listWorkflows,
   loginUser,
   registerUser,
+  runWorkflow,
   setStoredToken,
   updateWorkflow,
   type SerializedEdge,
@@ -41,7 +51,10 @@ import {
   type UserRead,
   type WorkflowDefinition,
   type WorkflowRead,
+  type WorkflowRunRead,
 } from "./api";
+import { NodeConfigForm } from "./NodeConfigForm";
+import { RunPanel } from "./RunPanel";
 
 // ------------------------------------------
 // Node kinds
@@ -91,9 +104,12 @@ const NODE_KINDS: Record<NodeKind, KindMeta> = {
 type FlowNodeData = {
   label: string;
   kind: NodeKind;
+  config?: Record<string, unknown>;
 };
 
 type FlowNode = Node<FlowNodeData, "workflow">;
+
+const ExecutionStatusContext = createContext<Record<string, string>>({});
 
 function isNodeKind(value: unknown): value is NodeKind {
   return (
@@ -190,14 +206,18 @@ function BrandMark() {
 // Custom workflow node
 // ------------------------------------------
 
-function WorkflowNode({ data, selected }: NodeProps<FlowNode>) {
+function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
   const meta = NODE_KINDS[data.kind];
   const isTrigger = data.kind === "trigger";
   const isCondition = data.kind === "condition";
+  const statusByNode = useContext(ExecutionStatusContext);
+  const runStatus = statusByNode[id];
 
   return (
     <div
-      className={`flow-node${selected ? " is-selected" : ""}`}
+      className={`flow-node${selected ? " is-selected" : ""}${
+        runStatus ? ` is-status-${runStatus}` : ""
+      }`}
       data-kind={data.kind}
     >
       {/* A trigger starts a workflow, so it has no input port. */}
@@ -206,6 +226,14 @@ function WorkflowNode({ data, selected }: NodeProps<FlowNode>) {
       <div className="flow-node__head">
         <KindGlyph kind={data.kind} size={15} />
         <span>{meta.tag}</span>
+        {runStatus && (
+          <span
+            className={`flow-node__status flow-node__status--${runStatus}`}
+            title={`Last run: ${runStatus}`}
+          >
+            {runStatus}
+          </span>
+        )}
       </div>
 
       <div className="flow-node__name" title={data.label}>
@@ -280,18 +308,24 @@ function serializeDefinition(
   nodes: FlowNode[],
   edges: Edge[]
 ): WorkflowDefinition {
-  const cleanNodes: SerializedNode[] = nodes.map((node) => ({
-    id: node.id,
-    type: "workflow",
-    position: {
-      x: node.position.x,
-      y: node.position.y,
-    },
-    data: {
+  const cleanNodes: SerializedNode[] = nodes.map((node) => {
+    const data: SerializedNode["data"] = {
       label: node.data.label,
       kind: node.data.kind,
-    },
-  }));
+    };
+    if (node.data.config && Object.keys(node.data.config).length > 0) {
+      data.config = node.data.config;
+    }
+    return {
+      id: node.id,
+      type: "workflow",
+      position: {
+        x: node.position.x,
+        y: node.position.y,
+      },
+      data,
+    };
+  });
 
   const cleanEdges: SerializedEdge[] = edges.map((edge) => ({
     id: edge.id,
@@ -320,6 +354,14 @@ function deserializeDefinition(definition?: WorkflowDefinition | null): {
       ? raw.data.kind
       : "delay";
 
+    const rawConfig = raw.data?.config;
+    const config =
+      rawConfig &&
+      typeof rawConfig === "object" &&
+      !Array.isArray(rawConfig)
+        ? (rawConfig as Record<string, unknown>)
+        : undefined;
+
     return {
       id: String(raw.id),
       type: "workflow",
@@ -333,6 +375,7 @@ function deserializeDefinition(definition?: WorkflowDefinition | null): {
             ? raw.data.label
             : NODE_KINDS[kind].defaultName,
         kind,
+        ...(config ? { config } : {}),
       },
     };
   });
@@ -585,8 +628,68 @@ function App() {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialEdges);
   const [search, setSearch] = useState("");
 
+  const [inspectorTab, setInspectorTab] = useState<"configure" | "runs">(
+    "configure"
+  );
+  const [runs, setRuns] = useState<WorkflowRunRead[]>([]);
+  const [selectedRun, setSelectedRun] = useState<WorkflowRunRead | null>(null);
+  const [isLoadingRuns, setIsLoadingRuns] = useState(false);
+  const [isLoadingRunDetail, setIsLoadingRunDetail] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+
+  const [isRunModalOpen, setIsRunModalOpen] = useState(false);
+  const [triggerInputText, setTriggerInputText] = useState("{}");
+  const [triggerInputError, setTriggerInputError] = useState<string | null>(
+    null
+  );
+  const [isRunning, setIsRunning] = useState(false);
+  const [runModalError, setRunModalError] = useState<string | null>(null);
+
+  const stepStatusByNodeId = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (selectedRun) {
+      for (const step of selectedRun.step_runs) {
+        map[step.node_id] = step.status;
+      }
+    }
+    return map;
+  }, [selectedRun]);
+
+  const loadRunsForWorkflow = async (
+    activeToken: string,
+    workflowId: number
+  ) => {
+    setIsLoadingRuns(true);
+    setRunError(null);
+    try {
+      const list = await listWorkflowRuns(activeToken, workflowId);
+      setRuns(list);
+      setSelectedRun((prev) => {
+        if (list.length === 0) return null;
+        if (prev && prev.workflow_id === workflowId) {
+          const match = list.find((r) => r.id === prev.id);
+          return match ?? list[0];
+        }
+        return list[0];
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        handleUnauthorized();
+        return;
+      }
+      setRunError(
+        err instanceof ApiError ? err.message : "Failed to load run history."
+      );
+    } finally {
+      setIsLoadingRuns(false);
+    }
+  };
+
   // Load a workflow object into the canvas without triggering dirty state
-  const applyWorkflowToCanvas = (workflow: WorkflowRead) => {
+  const applyWorkflowToCanvas = (
+    workflow: WorkflowRead,
+    activeToken?: string
+  ) => {
     const restored = deserializeDefinition(workflow.definition);
     setActiveWorkflowId(workflow.id);
     setWorkflowName(workflow.name);
@@ -594,6 +697,13 @@ function App() {
     setEdges(restored.edges);
     setHasUnsavedChanges(false);
     setApiError(null);
+    setRuns([]);
+    setSelectedRun(null);
+    setRunError(null);
+    const tok = activeToken ?? token;
+    if (tok) {
+      void loadRunsForWorkflow(tok, workflow.id);
+    }
   };
 
   const resetToNewDraft = () => {
@@ -604,6 +714,10 @@ function App() {
     setHasUnsavedChanges(false);
     setApiError(null);
     setSaveMessage(null);
+    setRuns([]);
+    setSelectedRun(null);
+    setRunError(null);
+    setInspectorTab("configure");
   };
 
   const handleUnauthorized = (message = "Session expired. Please sign in again.") => {
@@ -623,7 +737,7 @@ function App() {
       setWorkflows(list);
 
       if (list.length > 0) {
-        applyWorkflowToCanvas(list[0]);
+        applyWorkflowToCanvas(list[0], activeToken);
       } else {
         resetToNewDraft();
       }
@@ -705,6 +819,10 @@ function App() {
     setHasUnsavedChanges(false);
     setApiError(null);
     setSaveMessage(null);
+    setRuns([]);
+    setSelectedRun(null);
+    setRunError(null);
+    setIsRunModalOpen(false);
     setAuthError(null);
     setAuthStatus("unauthenticated");
   };
@@ -772,6 +890,12 @@ function App() {
       data: {
         label: NODE_KINDS[kind].defaultName,
         kind,
+        config:
+          kind === "delay"
+            ? { seconds: 1 }
+            : kind === "condition"
+              ? { operator: "eq" }
+              : {},
       },
       selected: true,
     };
@@ -795,6 +919,20 @@ function App() {
       current.map((node) =>
         node.id === selectedNode.id
           ? { ...node, data: { ...node.data, label: value } }
+          : node
+      )
+    );
+    setHasUnsavedChanges(true);
+    setSaveMessage(null);
+  };
+
+  const updateNodeConfig = (nextConfig: Record<string, unknown>) => {
+    if (!selectedNode) return;
+
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === selectedNode.id
+          ? { ...node, data: { ...node.data, config: nextConfig } }
           : node
       )
     );
@@ -931,6 +1069,87 @@ function App() {
     }
   };
 
+  const handleSelectRun = async (runId: number) => {
+    if (!token || activeWorkflowId === null) return;
+    setIsLoadingRunDetail(true);
+    setRunError(null);
+    try {
+      const detail = await getWorkflowRun(token, activeWorkflowId, runId);
+      setSelectedRun(detail);
+    } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        handleUnauthorized();
+        return;
+      }
+      setRunError(
+        err instanceof ApiError ? err.message : "Failed to load run details."
+      );
+    } finally {
+      setIsLoadingRunDetail(false);
+    }
+  };
+
+  const handleOpenRunModal = () => {
+    setRunModalError(null);
+    setTriggerInputError(null);
+    setIsRunModalOpen(true);
+  };
+
+  const handleExecuteRun = async () => {
+    if (!token || activeWorkflowId === null || hasUnsavedChanges || isRunning) {
+      return;
+    }
+
+    let parsedInput: Record<string, unknown> = {};
+    const trimmed = triggerInputText.trim();
+    if (trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (
+          typeof parsed !== "object" ||
+          parsed === null ||
+          Array.isArray(parsed)
+        ) {
+          setTriggerInputError(
+            "Trigger input must be a JSON object (for example, {} or {\"amount\": 250})."
+          );
+          return;
+        }
+        parsedInput = parsed as Record<string, unknown>;
+      } catch {
+        setTriggerInputError("Trigger input is not valid JSON.");
+        return;
+      }
+    }
+
+    setTriggerInputError(null);
+    setRunModalError(null);
+    setIsRunning(true);
+
+    try {
+      const result = await runWorkflow(token, activeWorkflowId, parsedInput);
+      setRuns((current) => [result, ...current]);
+      setSelectedRun(result);
+      setIsRunModalOpen(false);
+      setInspectorTab("runs");
+    } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        setIsRunModalOpen(false);
+        handleUnauthorized();
+        return;
+      }
+      setRunModalError(
+        err instanceof ApiError ? err.message : "Workflow execution failed."
+      );
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  const selectedNodeIncomingCount = selectedNode
+    ? edges.filter((edge) => edge.target === selectedNode.id).length
+    : 0;
+
   // Library search matches name, kind and description
 
   const query = search.trim().toLowerCase();
@@ -1018,11 +1237,14 @@ function App() {
             {isSaving ? "Saving..." : "Save"}
           </button>
 
-          <span className="action-slot" title="Execution engine not available yet">
-            <button type="button" className="btn btn-primary" disabled>
-              Run workflow
-            </button>
-          </span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleOpenRunModal}
+            disabled={isRunning || isLoadingWorkflows}
+          >
+            {isRunning ? "Running..." : "Run workflow"}
+          </button>
         </div>
       </header>
 
@@ -1150,33 +1372,36 @@ function App() {
           )}
 
           <div className="canvas">
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              onNodesChange={handleNodesChange}
-              onEdgesChange={handleEdgesChange}
-              onConnect={onConnect}
-              fitView
-              fitViewOptions={{ padding: 0.2 }}
-              defaultEdgeOptions={{ type: "default" }}
-              proOptions={{ hideAttribution: true }}
-            >
-              {/* Drafting-paper grid: a dot every 20px, a heavier one every 100px */}
-              <Background id="grid-minor" gap={20} size={1} color={GRID_MINOR} />
-              <Background id="grid-major" gap={100} size={2} color={GRID_MAJOR} />
+            <ExecutionStatusContext.Provider value={stepStatusByNodeId}>
+              <ReactFlow
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={nodeTypes}
+                onNodesChange={handleNodesChange}
+                onEdgesChange={handleEdgesChange}
+                onConnect={onConnect}
+                onNodeClick={() => setInspectorTab("configure")}
+                fitView
+                fitViewOptions={{ padding: 0.2 }}
+                defaultEdgeOptions={{ type: "default" }}
+                proOptions={{ hideAttribution: true }}
+              >
+                {/* Drafting-paper grid: a dot every 20px, a heavier one every 100px */}
+                <Background id="grid-minor" gap={20} size={1} color={GRID_MINOR} />
+                <Background id="grid-major" gap={100} size={2} color={GRID_MAJOR} />
 
-              <Controls />
+                <Controls />
 
-              <MiniMap
-                bgColor={MINIMAP_BG}
-                nodeColor={MINIMAP_NODE}
-                maskColor={MINIMAP_MASK}
-                style={{ width: 160, height: 104 }}
-                pannable
-                zoomable
-              />
-            </ReactFlow>
+                <MiniMap
+                  bgColor={MINIMAP_BG}
+                  nodeColor={MINIMAP_NODE}
+                  maskColor={MINIMAP_MASK}
+                  style={{ width: 160, height: 104 }}
+                  pannable
+                  zoomable
+                />
+              </ReactFlow>
+            </ExecutionStatusContext.Provider>
 
             <div className="canvas-hint">
               Drag nodes to arrange them. Drag from a port to connect. Press
@@ -1189,9 +1414,32 @@ function App() {
 
         <aside className="panel inspector">
           <div className="panel-head">
-            <h2 className="panel-title">Configuration</h2>
+            <div className="inspector-tabs" role="tablist" aria-label="Inspector">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "configure"}
+                className={`inspector-tab${
+                  inspectorTab === "configure" ? " is-active" : ""
+                }`}
+                onClick={() => setInspectorTab("configure")}
+              >
+                Configure
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "runs"}
+                className={`inspector-tab${
+                  inspectorTab === "runs" ? " is-active" : ""
+                }`}
+                onClick={() => setInspectorTab("runs")}
+              >
+                Runs{runs.length > 0 ? ` (${runs.length})` : ""}
+              </button>
+            </div>
 
-            {selectedNode && (
+            {inspectorTab === "configure" && selectedNode && (
               <button
                 type="button"
                 className="icon-button"
@@ -1203,7 +1451,22 @@ function App() {
             )}
           </div>
 
-          {selectedNode ? (
+          {inspectorTab === "runs" ? (
+            <RunPanel
+              workflowId={activeWorkflowId}
+              runs={runs}
+              selectedRun={selectedRun}
+              isLoadingRuns={isLoadingRuns}
+              isLoadingDetail={isLoadingRunDetail}
+              error={runError}
+              onRefresh={() => {
+                if (token && activeWorkflowId !== null) {
+                  void loadRunsForWorkflow(token, activeWorkflowId);
+                }
+              }}
+              onSelectRun={(runId) => void handleSelectRun(runId)}
+            />
+          ) : selectedNode ? (
             <div className="inspector-body">
               <div className="inspector-kind">
                 <KindGlyph kind={selectedNode.data.kind} />
@@ -1232,6 +1495,14 @@ function App() {
                 onChange={(event) => updateNodeName(event.target.value)}
               />
 
+              <NodeConfigForm
+                nodeId={selectedNode.id}
+                kind={selectedNode.data.kind}
+                config={selectedNode.data.config}
+                hasMultipleInputs={selectedNodeIncomingCount > 1}
+                onChange={updateNodeConfig}
+              />
+
               <span className="field-label">Node ID</span>
               <div className="readonly">{selectedNode.id}</div>
 
@@ -1244,19 +1515,119 @@ function App() {
               >
                 Delete node
               </button>
-
-              <p className="inspector-note">
-                This node has no settings to configure yet.
-              </p>
             </div>
           ) : (
             <div className="inspector-empty">
               <strong>No node selected</strong>
-              <p>Select a node on the canvas to rename or delete it.</p>
+              <p>Select a node on the canvas to configure, rename, or delete it.</p>
             </div>
           )}
         </aside>
       </main>
+
+      {isRunModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="run-modal-title"
+        >
+          <div className="modal-card">
+            <div className="modal-card__head">
+              <h2 id="run-modal-title" className="modal-card__title">
+                Run workflow
+              </h2>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => !isRunning && setIsRunModalOpen(false)}
+                disabled={isRunning}
+                aria-label="Close run dialog"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            {activeWorkflowId === null || hasUnsavedChanges ? (
+              <div className="modal-card__body">
+                <div className="status-banner status-banner--warn">
+                  Save your workflow before running so the backend executes your
+                  latest nodes and configuration.
+                </div>
+                <div className="modal-card__actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setIsRunModalOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleSave()}
+                    disabled={isSaving}
+                  >
+                    {isSaving ? "Saving..." : "Save workflow"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="modal-card__body">
+                <p className="modal-card__hint">
+                  Executes <strong>{workflowName}</strong> synchronously on the
+                  server. Optionally provide a JSON trigger payload.
+                </p>
+
+                {runModalError && (
+                  <div className="status-banner status-banner--error" role="alert">
+                    {runModalError}
+                  </div>
+                )}
+
+                <label className="field-label" htmlFor="trigger-input-json">
+                  Trigger input (JSON object)
+                </label>
+                <textarea
+                  id="trigger-input-json"
+                  className="textarea mono"
+                  rows={5}
+                  value={triggerInputText}
+                  onChange={(event) => {
+                    setTriggerInputText(event.target.value);
+                    setTriggerInputError(null);
+                  }}
+                  disabled={isRunning}
+                />
+                {triggerInputError && (
+                  <p className="field-error" role="alert">
+                    {triggerInputError}
+                  </p>
+                )}
+
+                <div className="modal-card__actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setIsRunModalOpen(false)}
+                    disabled={isRunning}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleExecuteRun()}
+                    disabled={isRunning}
+                  >
+                    {isRunning ? "Running..." : "Start run"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

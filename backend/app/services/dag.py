@@ -3,10 +3,13 @@ from __future__ import annotations
 import heapq
 from dataclasses import dataclass, field
 from typing import Any
-
+MAX_WORKFLOW_NODES = 100
+MAX_WORKFLOW_EDGES = 200
+MAX_NODE_ID_LENGTH = 100
 VALID_NODE_KINDS: frozenset[str] = frozenset(
     {"trigger", "http", "ai", "condition", "delay"}
 )
+VALID_CONDITION_HANDLES: frozenset[str] = frozenset({"true", "false"})
 
 
 class WorkflowValidationError(ValueError):
@@ -63,6 +66,7 @@ class ValidatedWorkflowGraph:
     )
 
 
+
 def _validate_nodes(
     raw_nodes: list[Any],
 ) -> tuple[dict[str, ParsedNode], dict[str, int]]:
@@ -71,6 +75,13 @@ def _validate_nodes(
         raise WorkflowValidationError(
             "Workflow must contain at least one node.",
             code="empty_workflow",
+        )
+
+    if len(raw_nodes) > MAX_WORKFLOW_NODES:
+        raise WorkflowValidationError(
+            f"Workflow cannot contain more than {MAX_WORKFLOW_NODES} nodes.",
+            code="too_many_nodes",
+            details={"maximum": MAX_WORKFLOW_NODES},
         )
 
     nodes_by_id: dict[str, ParsedNode] = {}
@@ -85,11 +96,25 @@ def _validate_nodes(
             )
 
         node_id = raw_node.get("id")
-        if not isinstance(node_id, str) or not node_id.strip():
+        if (
+            not isinstance(node_id, str)
+            or not node_id
+            or node_id != node_id.strip()
+        ):
             raise WorkflowValidationError(
-                f"Node at index {index} must have a non-empty string id.",
+                f"Node at index {index} must have a non-empty string id without leading or trailing whitespace.",
                 code="invalid_node_id",
                 details={"index": index},
+            )
+
+        if len(node_id) > MAX_NODE_ID_LENGTH:
+            raise WorkflowValidationError(
+                f"Node id cannot exceed {MAX_NODE_ID_LENGTH} characters.",
+                code="node_id_too_long",
+                details={
+                    "index": index,
+                    "maximum": MAX_NODE_ID_LENGTH,
+                },
             )
 
         if node_id in nodes_by_id:
@@ -155,6 +180,7 @@ def _validate_edges(
     """Validate raw edge dictionaries against the parsed node set."""
     parsed_edges: list[ParsedEdge] = []
     seen_connections: set[tuple[str, str, str | None, str | None]] = set()
+    seen_edge_ids: set[str] = set()
 
     for index, raw_edge in enumerate(raw_edges):
         if not isinstance(raw_edge, dict):
@@ -166,13 +192,21 @@ def _validate_edges(
 
         source = raw_edge.get("source")
         target = raw_edge.get("target")
-        if not isinstance(source, str) or not source.strip():
+        if (
+            not isinstance(source, str)
+            or not source
+            or source != source.strip()
+        ):
             raise WorkflowValidationError(
                 f"Edge at index {index} must have a non-empty string 'source'.",
                 code="invalid_edge",
                 details={"index": index},
             )
-        if not isinstance(target, str) or not target.strip():
+        if (
+            not isinstance(target, str)
+            or not target
+            or target != target.strip()
+        ):
             raise WorkflowValidationError(
                 f"Edge at index {index} must have a non-empty string 'target'.",
                 code="invalid_edge",
@@ -215,6 +249,20 @@ def _validate_edges(
                 details={"index": index, "handle": "targetHandle"},
             )
 
+        if (
+            nodes_by_id[source].kind == "condition"
+            and source_handle not in VALID_CONDITION_HANDLES
+        ):
+            raise WorkflowValidationError(
+                f"Condition node '{source}' outgoing edge at index {index} must use 'true' or 'false' sourceHandle.",
+                code="invalid_condition_handle",
+                details={
+                    "index": index,
+                    "node_id": source,
+                    "source_handle": source_handle,
+                },
+            )
+
         connection_key = (source, target, source_handle, target_handle)
         if connection_key in seen_connections:
             raise WorkflowValidationError(
@@ -233,7 +281,14 @@ def _validate_edges(
         raw_id = raw_edge.get("id")
         if raw_id is None:
             edge_id = f"e-{source}-{target}-{index}"
-        elif isinstance(raw_id, str) and raw_id.strip():
+        elif isinstance(raw_id, str) and raw_id and raw_id == raw_id.strip():
+            if raw_id in seen_edge_ids:
+                raise WorkflowValidationError(
+                    f"Duplicate edge id '{raw_id}'.",
+                    code="duplicate_edge_id",
+                    details={"index": index, "edge_id": raw_id},
+                )
+            seen_edge_ids.add(raw_id)
             edge_id = raw_id
         else:
             raise WorkflowValidationError(
@@ -280,6 +335,12 @@ def validate_and_sort_workflow(
         raise WorkflowValidationError(
             "Workflow definition must contain an 'edges' list.",
             code="invalid_definition",
+        )
+    if len(definition["edges"]) > MAX_WORKFLOW_EDGES:
+        raise WorkflowValidationError(
+            f"Workflow cannot contain more than {MAX_WORKFLOW_EDGES} edges.",
+            code="too_many_edges",
+            details={"maximum": MAX_WORKFLOW_EDGES},
         )
 
     nodes_by_id, node_order_index = _validate_nodes(definition["nodes"])

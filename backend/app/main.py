@@ -5,6 +5,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import engine
 from app.api.auth import router as auth_router
+from app.api.runs import router as runs_router
 from app.api.workflows import router as workflows_router
 
 app = FastAPI(
@@ -22,6 +23,7 @@ app.add_middleware(
 )
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(workflows_router, prefix="/api/v1")
+app.include_router(runs_router, prefix="/api/v1")
 @app.get("/")
 def root():
     return {

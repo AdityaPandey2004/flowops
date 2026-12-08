@@ -294,6 +294,109 @@ class TestWorkflowDagValidation(unittest.TestCase):
                 with self.assertRaises(WorkflowValidationError):
                     validate_and_sort_workflow(bad_definition)
 
+    def test_node_id_with_whitespace_rejected(self) -> None:
+        for bad_id in (" 1", "1 ", " 1 "):
+            with self.subTest(node_id=bad_id):
+                definition = {
+                    "nodes": [make_node(bad_id, "trigger", "Bad ID")],
+                    "edges": [],
+                }
+                with self.assertRaises(WorkflowValidationError) as ctx:
+                    validate_and_sort_workflow(definition)
+                self.assertEqual(ctx.exception.code, "invalid_node_id")
+
+    def test_duplicate_edge_ids_rejected(self) -> None:
+        definition = {
+            "nodes": [
+                make_node("1", "trigger", "Start"),
+                make_node("2", "http", "A"),
+                make_node("3", "delay", "B"),
+            ],
+            "edges": [
+                make_edge("1", "2", edge_id="same-id"),
+                make_edge("1", "3", edge_id="same-id"),
+            ],
+        }
+        with self.assertRaises(WorkflowValidationError) as ctx:
+            validate_and_sort_workflow(definition)
+        self.assertEqual(ctx.exception.code, "duplicate_edge_id")
+        self.assertEqual(ctx.exception.details["edge_id"], "same-id")
+
+    def test_condition_node_invalid_source_handle_rejected(self) -> None:
+        for bad_handle in (None, "maybe", "TRUE", ""):
+            with self.subTest(source_handle=bad_handle):
+                definition = {
+                    "nodes": [
+                        make_node("1", "condition", "Check"),
+                        make_node("2", "http", "Next"),
+                    ],
+                    "edges": [make_edge("1", "2", source_handle=bad_handle)],
+                }
+                with self.assertRaises(WorkflowValidationError) as ctx:
+                    validate_and_sort_workflow(definition)
+                self.assertEqual(ctx.exception.code, "invalid_condition_handle")
+
+
+    def test_rejects_too_many_nodes(self) -> None:
+        definition = {
+            "nodes": [
+                make_node(f"n{i}", "http")
+                for i in range(101)
+            ],
+            "edges": [],
+        }
+
+        with self.assertRaises(WorkflowValidationError) as ctx:
+            validate_and_sort_workflow(definition)
+
+        self.assertEqual(ctx.exception.code, "too_many_nodes")
+        self.assertEqual(ctx.exception.details["maximum"], 100)
+
+    def test_rejects_too_many_edges(self) -> None:
+        nodes = [
+            make_node(f"n{i}", "http")
+            for i in range(100)
+        ]
+
+        edges = [
+            make_edge(
+                f"n{i}",
+                f"n{i + 1}",
+                edge_id=f"e{i}",
+            )
+            for i in range(99)
+        ]
+
+        edges.extend(
+            make_edge("n0", "n99", edge_id=f"extra{i}")
+            for i in range(102)
+        )
+
+        definition = {
+            "nodes": nodes,
+            "edges": edges,
+        }
+
+        with self.assertRaises(WorkflowValidationError) as ctx:
+            validate_and_sort_workflow(definition)
+
+        self.assertEqual(ctx.exception.code, "too_many_edges")
+        self.assertEqual(ctx.exception.details["maximum"], 200)
+
+    def test_rejects_node_id_longer_than_database_column(self) -> None:
+        definition = {
+            "nodes": [
+                make_node("n" * 101, "trigger"),
+            ],
+            "edges": [],
+        }
+
+        with self.assertRaises(WorkflowValidationError) as ctx:
+            validate_and_sort_workflow(definition)
+
+        self.assertEqual(ctx.exception.code, "node_id_too_long")
+        self.assertEqual(ctx.exception.details["maximum"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

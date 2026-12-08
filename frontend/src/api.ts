@@ -56,6 +56,7 @@ export interface SerializedNode {
   data: {
     label: string;
     kind: string;
+    config?: Record<string, unknown>;
   };
 }
 
@@ -96,6 +97,35 @@ export interface WorkflowUpdate {
   is_active?: boolean;
 }
 
+export interface StepRunRead {
+  id: number;
+  workflow_run_id: number;
+  node_id: string;
+  node_type: string;
+  status: string;
+  input_data: Record<string, unknown>;
+  output_data: Record<string, unknown> | null;
+  error: string | null;
+  attempt: number;
+  duration_ms: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface WorkflowRunRead {
+  id: number;
+  workflow_id: number;
+  status: string;
+  trigger_type: string;
+  input_data: Record<string, unknown>;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  step_runs: StepRunRead[];
+}
+
 // ------------------------------------------
 // Error handling
 // ------------------------------------------
@@ -117,6 +147,14 @@ async function parseErrorMessage(response: Response): Promise<string> {
     const body = await response.json();
     if (typeof body?.detail === "string") {
       return body.detail;
+    }
+    if (
+      body?.detail &&
+      typeof body.detail === "object" &&
+      !Array.isArray(body.detail) &&
+      typeof body.detail.message === "string"
+    ) {
+      return body.detail.message;
     }
     if (Array.isArray(body?.detail) && body.detail.length > 0) {
       const first = body.detail[0];
@@ -259,6 +297,44 @@ export function deleteWorkflow(
 ): Promise<void> {
   return request<void>(`/workflows/${workflowId}`, {
     method: "DELETE",
+    token,
+  });
+}
+
+// ------------------------------------------
+// Workflow execution & run history endpoints
+// ------------------------------------------
+
+export function runWorkflow(
+  token: string,
+  workflowId: number,
+  inputData: Record<string, unknown> = {}
+): Promise<WorkflowRunRead> {
+  return request<WorkflowRunRead>(`/workflows/${workflowId}/run`, {
+    method: "POST",
+    token,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ input_data: inputData }),
+  });
+}
+
+export function listWorkflowRuns(
+  token: string,
+  workflowId: number
+): Promise<WorkflowRunRead[]> {
+  return request<WorkflowRunRead[]>(`/workflows/${workflowId}/runs`, {
+    method: "GET",
+    token,
+  });
+}
+
+export function getWorkflowRun(
+  token: string,
+  workflowId: number,
+  runId: number
+): Promise<WorkflowRunRead> {
+  return request<WorkflowRunRead>(`/workflows/${workflowId}/runs/${runId}`, {
+    method: "GET",
     token,
   });
 }
