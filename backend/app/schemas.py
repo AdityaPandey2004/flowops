@@ -43,6 +43,7 @@ class WorkflowRead(BaseModel):
     description: str | None
     definition: dict
     is_active: bool
+    webhook_id: str | None = None
     created_at: datetime
     updated_at: datetime | None
 
@@ -84,3 +85,8 @@ class WorkflowRunRead(BaseModel):
     step_runs: list[StepRunRead] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class WebhookRotateResponse(BaseModel):
+    webhook_id: str
+    webhook_secret: str

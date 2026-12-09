@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -7,7 +7,17 @@ from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.models.workflow import Workflow
-from app.schemas import WorkflowCreate, WorkflowRead, WorkflowUpdate
+from app.schemas import (
+    WebhookRotateResponse,
+    WorkflowCreate,
+    WorkflowRead,
+    WorkflowUpdate,
+)
+from app.services.webhooks import (
+    generate_webhook_id,
+    generate_webhook_secret,
+    hash_webhook_secret,
+)
 
 router = APIRouter(prefix="/workflows", tags=["Workflows"])
 
@@ -115,3 +125,41 @@ def delete_workflow(
 
     db.delete(workflow)
     db.commit()
+
+
+@router.post(
+    "/{workflow_id}/webhook/rotate",
+    response_model=WebhookRotateResponse,
+)
+def rotate_webhook_credentials(
+    workflow_id: int,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Create or rotate the webhook secret. The plaintext is returned once."""
+    workflow = db.scalar(
+        select(Workflow).where(
+            Workflow.id == workflow_id,
+            Workflow.owner_id == current_user.id,
+        )
+    )
+
+    if workflow is None:
+        raise HTTPException(status_code=404, detail="Workflow not found")
+
+    if workflow.webhook_id is None:
+        workflow.webhook_id = generate_webhook_id()
+
+    secret = generate_webhook_secret()
+    workflow.webhook_secret_hash = hash_webhook_secret(secret)
+
+    db.commit()
+    db.refresh(workflow)
+
+    response.headers["Cache-Control"] = "no-store"
+
+    return WebhookRotateResponse(
+        webhook_id=workflow.webhook_id,
+        webhook_secret=secret,
+    )

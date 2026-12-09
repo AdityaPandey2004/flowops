@@ -2,7 +2,7 @@ import os
 import unittest
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
-os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-unit-tests")
+os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-unit-tests-at-least-32-bytes")
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine

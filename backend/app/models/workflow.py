@@ -34,6 +34,13 @@ class Workflow(Base):
         Boolean, default=True, nullable=False
     )
 
+    # Public webhook trigger credentials. Both stay NULL until the owner
+    # generates them. Only the SHA-256 hash of the secret is ever stored.
+    webhook_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True
+    )
+    webhook_secret_hash: Mapped[str | None] = mapped_column(String(64))
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

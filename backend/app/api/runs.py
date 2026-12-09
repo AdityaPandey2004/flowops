@@ -57,7 +57,7 @@ def run_workflow(
         )
     except WorkflowValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "message": exc.message,
                 "code": exc.code,

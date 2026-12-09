@@ -80,6 +80,7 @@ export interface WorkflowRead {
   description: string | null;
   definition: WorkflowDefinition;
   is_active: boolean;
+  webhook_id?: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -124,6 +125,11 @@ export interface WorkflowRunRead {
   finished_at: string | null;
   created_at: string;
   step_runs: StepRunRead[];
+}
+
+export interface WebhookRotateResponse {
+  webhook_id: string;
+  webhook_secret: string;
 }
 
 // ------------------------------------------
@@ -337,4 +343,32 @@ export function getWorkflowRun(
     method: "GET",
     token,
   });
+}
+
+// ------------------------------------------
+// Webhook trigger credentials
+// ------------------------------------------
+
+export const WEBHOOK_SECRET_HEADER = "X-FlowOps-Webhook-Secret";
+
+/** Create or rotate the webhook secret. The plaintext is only in this response. */
+export function rotateWorkflowWebhook(
+  token: string,
+  workflowId: number
+): Promise<WebhookRotateResponse> {
+  return request<WebhookRotateResponse>(
+    `/workflows/${workflowId}/webhook/rotate`,
+    {
+      method: "POST",
+      token,
+    }
+  );
+}
+
+/** Public URL external callers POST to, derived from API_BASE_URL. */
+export function buildWebhookUrl(webhookId: string): string {
+  const base = API_BASE_URL.startsWith("/")
+    ? `${window.location.origin}${API_BASE_URL}`
+    : API_BASE_URL;
+  return `${base}/webhooks/${encodeURIComponent(webhookId)}`;
 }

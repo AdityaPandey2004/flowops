@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -43,6 +44,7 @@ import {
   listWorkflows,
   loginUser,
   registerUser,
+  rotateWorkflowWebhook,
   runWorkflow,
   setStoredToken,
   updateWorkflow,
@@ -55,6 +57,7 @@ import {
 } from "./api";
 import { NodeConfigForm } from "./NodeConfigForm";
 import { RunPanel } from "./RunPanel";
+import { WebhookPanel } from "./WebhookPanel";
 
 // ------------------------------------------
 // Node kinds
@@ -628,9 +631,9 @@ function App() {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialEdges);
   const [search, setSearch] = useState("");
 
-  const [inspectorTab, setInspectorTab] = useState<"configure" | "runs">(
-    "configure"
-  );
+  const [inspectorTab, setInspectorTab] = useState<
+    "configure" | "runs" | "webhook"
+  >("configure");
   const [runs, setRuns] = useState<WorkflowRunRead[]>([]);
   const [selectedRun, setSelectedRun] = useState<WorkflowRunRead | null>(null);
   const [isLoadingRuns, setIsLoadingRuns] = useState(false);
@@ -644,6 +647,16 @@ function App() {
   );
   const [isRunning, setIsRunning] = useState(false);
   const [runModalError, setRunModalError] = useState<string | null>(null);
+
+  // The plaintext webhook secret lives only in this state: never persisted,
+  // never refetched, and cleared whenever the workflow or session changes.
+  const [webhookSecret, setWebhookSecret] = useState<{
+    workflowId: number;
+    secret: string;
+  } | null>(null);
+  const [isRotatingWebhook, setIsRotatingWebhook] = useState(false);
+  const [webhookError, setWebhookError] = useState<string | null>(null);
+  const webhookRequestGeneration = useRef(0);
 
   const stepStatusByNodeId = useMemo(() => {
     const map: Record<string, string> = {};
@@ -690,6 +703,7 @@ function App() {
     workflow: WorkflowRead,
     activeToken?: string
   ) => {
+    webhookRequestGeneration.current += 1;
     const restored = deserializeDefinition(workflow.definition);
     setActiveWorkflowId(workflow.id);
     setWorkflowName(workflow.name);
@@ -700,6 +714,8 @@ function App() {
     setRuns([]);
     setSelectedRun(null);
     setRunError(null);
+    setWebhookSecret(null);
+    setWebhookError(null);
     const tok = activeToken ?? token;
     if (tok) {
       void loadRunsForWorkflow(tok, workflow.id);
@@ -707,6 +723,7 @@ function App() {
   };
 
   const resetToNewDraft = () => {
+    webhookRequestGeneration.current += 1;
     setActiveWorkflowId(null);
     setWorkflowName("Untitled workflow");
     setNodes(initialNodes);
@@ -717,14 +734,19 @@ function App() {
     setRuns([]);
     setSelectedRun(null);
     setRunError(null);
+    setWebhookSecret(null);
+    setWebhookError(null);
     setInspectorTab("configure");
   };
 
   const handleUnauthorized = (message = "Session expired. Please sign in again.") => {
+    webhookRequestGeneration.current += 1;
     clearStoredToken();
     setToken(null);
     setUser(null);
     setWorkflows([]);
+    setWebhookSecret(null);
+    setWebhookError(null);
     setAuthError(message);
     setAuthStatus("unauthenticated");
   };
@@ -808,6 +830,7 @@ function App() {
   };
 
   const handleSignOut = () => {
+    webhookRequestGeneration.current += 1;
     clearStoredToken();
     setToken(null);
     setUser(null);
@@ -822,6 +845,8 @@ function App() {
     setRuns([]);
     setSelectedRun(null);
     setRunError(null);
+    setWebhookSecret(null);
+    setWebhookError(null);
     setIsRunModalOpen(false);
     setAuthError(null);
     setAuthStatus("unauthenticated");
@@ -1146,6 +1171,56 @@ function App() {
     }
   };
 
+  const activeWorkflow =
+    workflows.find((wf) => wf.id === activeWorkflowId) ?? null;
+
+  const handleRotateWebhook = async () => {
+    if (!token || activeWorkflowId === null || isRotatingWebhook) return;
+
+    if (
+      activeWorkflow?.webhook_id &&
+      !window.confirm(
+        "Rotate the webhook secret? The current secret stops working immediately."
+      )
+    ) {
+      return;
+    }
+
+    const workflowId = activeWorkflowId;
+    const requestGeneration = ++webhookRequestGeneration.current;
+    setIsRotatingWebhook(true);
+    setWebhookError(null);
+
+    try {
+      const result = await rotateWorkflowWebhook(token, workflowId);
+
+      if (webhookRequestGeneration.current !== requestGeneration) return;
+
+      setWebhookSecret({ workflowId, secret: result.webhook_secret });
+      setWorkflows((current) =>
+        current.map((wf) =>
+          wf.id === workflowId ? { ...wf, webhook_id: result.webhook_id } : wf
+        )
+      );
+    } catch (err) {
+      if (webhookRequestGeneration.current !== requestGeneration) return;
+
+      if (err instanceof ApiError && err.isUnauthorized) {
+        handleUnauthorized();
+        return;
+      }
+      setWebhookError(
+        err instanceof ApiError
+          ? err.message
+          : "Failed to rotate webhook credentials."
+      );
+    } finally {
+      if (webhookRequestGeneration.current === requestGeneration) {
+        setIsRotatingWebhook(false);
+      }
+    }
+  };
+
   const selectedNodeIncomingCount = selectedNode
     ? edges.filter((edge) => edge.target === selectedNode.id).length
     : 0;
@@ -1437,6 +1512,17 @@ function App() {
               >
                 Runs{runs.length > 0 ? ` (${runs.length})` : ""}
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "webhook"}
+                className={`inspector-tab${
+                  inspectorTab === "webhook" ? " is-active" : ""
+                }`}
+                onClick={() => setInspectorTab("webhook")}
+              >
+                Webhook
+              </button>
             </div>
 
             {inspectorTab === "configure" && selectedNode && (
@@ -1465,6 +1551,20 @@ function App() {
                 }
               }}
               onSelectRun={(runId) => void handleSelectRun(runId)}
+            />
+          ) : inspectorTab === "webhook" ? (
+            <WebhookPanel
+              workflowId={activeWorkflowId}
+              webhookId={activeWorkflow?.webhook_id ?? null}
+              secret={
+                webhookSecret !== null &&
+                webhookSecret.workflowId === activeWorkflowId
+                  ? webhookSecret.secret
+                  : null
+              }
+              isRotating={isRotatingWebhook}
+              error={webhookError}
+              onRotate={() => void handleRotateWebhook()}
             />
           ) : selectedNode ? (
             <div className="inspector-body">
