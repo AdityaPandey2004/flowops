@@ -10,6 +10,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 import socket
 import httpx
+import httpcore
 from google import genai
 from sqlalchemy.orm import Session
 
@@ -72,11 +73,23 @@ def _truncate_error(message: str, limit: int = 2000) -> str:
     if len(message) <= limit:
         return message
     return message[: limit - 3] + "..."
+
+
+def _is_public_unicast_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return whether an address is globally routable unicast without a scope."""
+    return (
+        address.is_global
+        and not address.is_multicast
+        and not address.is_reserved
+        and getattr(address, "scope_id", None) is None
+    )
+
+
 def _validate_dns_resolution(
     hostname: str,
     port: int,
     resolver: Callable[[str, int], list[Any]] | None = None,
-) -> None:
+) -> tuple[str, ...]:
     """Reject hostnames that resolve to any non-public IP address."""
     try:
         if resolver is None:
@@ -97,8 +110,14 @@ def _validate_dns_resolution(
             "HTTP node hostname did not resolve to an IP address."
         )
 
+    validated_addresses: list[str] = []
     for result in results:
-        address = result[4][0]
+        try:
+            address = result[4][0]
+        except (IndexError, TypeError) as exc:
+            raise StepConfigurationError(
+                "HTTP node hostname resolved to an invalid IP address."
+            ) from exc
 
         try:
             ip = ipaddress.ip_address(address)
@@ -107,14 +126,21 @@ def _validate_dns_resolution(
                 "HTTP node hostname resolved to an invalid IP address."
             ) from exc
 
-        if not ip.is_global:
+        if not _is_public_unicast_address(ip):
             raise StepConfigurationError(
                 "HTTP node hostname resolves to a non-public IP address."
             )
+
+        normalized = ip.compressed
+        if normalized not in validated_addresses:
+            validated_addresses.append(normalized)
+    return tuple(validated_addresses)
+
+
 def _validate_http_url(
     url: str,
     dns_resolver: Callable[[str, int], list[Any]] | None = None,
-) -> None:
+) -> tuple[str, ...]:
     """Validate URL structure and reject direct access to non-public IPs."""
     if "\\" in url or any(char.isspace() for char in url):
         raise StepConfigurationError("HTTP node 'url' contains invalid characters.")
@@ -167,20 +193,104 @@ def _validate_http_url(
     try:
         address = ipaddress.ip_address(hostname)
     except ValueError:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        _validate_dns_resolution(hostname, port, dns_resolver)
-        return
+        port = parsed.port if parsed.port is not None else (
+            443 if parsed.scheme == "https" else 80
+        )
+        if port == 0:
+            raise StepConfigurationError("HTTP node 'url' port must be between 1 and 65535.")
+        import idna
 
-    if not address.is_global:
+        # Match HTTPX/httpcore's IDNA-normalized origin hostname.
+        try:
+            normalized_hostname = idna.encode(hostname).decode("ascii").lower()
+        except idna.IDNAError as exc:
+            raise StepConfigurationError("HTTP node 'url' is malformed.") from exc
+        return _validate_dns_resolution(normalized_hostname, port, dns_resolver)
+
+    if not _is_public_unicast_address(address):
         raise StepConfigurationError(
             "HTTP node cannot access private, reserved, or non-public IP addresses."
         )
+    return (address.compressed,)
 
-def _default_http_client_factory(timeout: float) -> httpx.Client:
-    return httpx.Client(
-        timeout=timeout,
-        follow_redirects=False,
-    )
+
+class _PinnedNetworkBackend(httpcore.NetworkBackend):
+    """Resolve an HTTP origin only to the IPs validated for this request."""
+
+    def __init__(self, hostname: str, port: int, addresses: tuple[str, ...]) -> None:
+        self._hostname = hostname.lower()
+        self._port = port
+        self._addresses = addresses
+        self._backend = httpcore.SyncBackend()
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ):
+        if host.lower() != self._hostname or port != self._port:
+            raise httpcore.ConnectError("Unvalidated HTTP origin requested.")
+
+        last_error: Exception | None = None
+        for address in self._addresses:
+            try:
+                return self._backend.connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise httpcore.ConnectError("No validated HTTP addresses are available.")
+
+    def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise httpcore.ConnectError("Unix sockets are not allowed for HTTP nodes.")
+
+    def sleep(self, seconds: float) -> None:
+        self._backend.sleep(seconds)
+
+
+def _default_http_client_factory(
+    timeout: float,
+    hostname: str,
+    port: int,
+    addresses: tuple[str, ...],
+) -> httpx.Client:
+    """Build a direct client whose only connection destinations are pinned IPs."""
+    if httpx.__version__ != "0.29.0" or httpcore.__version__ != "1.0.9":
+        raise StepConfigurationError(
+            "HTTP DNS pinning is unsupported by the installed HTTP client versions."
+        )
+
+    transport = httpx.HTTPTransport(trust_env=False)
+    pool = getattr(transport, "_pool", None)
+    if pool is None or not hasattr(pool, "_network_backend"):
+        transport.close()
+        raise StepConfigurationError("HTTP DNS pinning transport is unavailable.")
+
+    try:
+        pool._network_backend = _PinnedNetworkBackend(hostname, port, addresses)
+    except Exception:
+        transport.close()
+        raise StepConfigurationError("HTTP DNS pinning transport is unavailable.")
+
+    try:
+        return httpx.Client(
+            timeout=timeout,
+            follow_redirects=False,
+            trust_env=False,
+            transport=transport,
+        )
+    except Exception:
+        transport.close()
+        raise
 
 
 def _default_ai_generate(model: str, prompt: str) -> str:
@@ -271,7 +381,10 @@ def _evaluate_comparison(
         if isinstance(left_value, str):
             return str(right_value) in left_value if right_value is not None else False
         if isinstance(left_value, (list, tuple, set, dict)):
-            return right_value in left_value
+            try:
+                return right_value in left_value
+            except TypeError:
+                return False
         return False
 
     left_num = _to_number(left_value)
@@ -329,7 +442,23 @@ def _execute_http(
         raise StepConfigurationError("HTTP node requires a non-empty 'url'.")
 
     url = url.strip()
-    _validate_http_url(url, deps.dns_resolver)
+    pinned_addresses = _validate_http_url(url, deps.dns_resolver)
+    parsed_url = urlsplit(url)
+    # Keep a trailing dot if the request URL has one; HTTPX will pass that
+    # exact origin host to httpcore even though DNS lookup ignores the dot.
+    hostname = (parsed_url.hostname or "").lower()
+    try:
+        transport_hostname = ipaddress.ip_address(hostname).compressed
+    except ValueError:
+        try:
+            import idna
+
+            transport_hostname = idna.encode(hostname).decode("ascii").lower()
+        except idna.IDNAError as exc:
+            raise StepConfigurationError("HTTP node 'url' is malformed.") from exc
+    port = parsed_url.port if parsed_url.port is not None else (
+        443 if parsed_url.scheme == "https" else 80
+    )
 
     raw_method = config.get("method", "GET")
     if not isinstance(raw_method, str):
@@ -364,10 +493,19 @@ def _execute_http(
         )
 
     json_body = config.get("body", config.get("json"))
-    factory = deps.http_client_factory or _default_http_client_factory
+    factory = deps.http_client_factory
 
     try:
-        with factory(timeout_seconds) as client:
+        if factory is None:
+            client_context = _default_http_client_factory(
+                timeout_seconds,
+                transport_hostname,
+                port,
+                pinned_addresses,
+            )
+        else:
+            client_context = factory(timeout_seconds)
+        with client_context as client:
             with client.stream(
                 method=method,
                 url=url,
@@ -390,12 +528,11 @@ def _execute_http(
                 response_body = bytearray()
 
                 for chunk in response.iter_bytes():
-                    response_body.extend(chunk)
-
-                    if len(response_body) > MAX_HTTP_RESPONSE_BYTES:
+                    if len(response_body) + len(chunk) > MAX_HTTP_RESPONSE_BYTES:
                         raise StepConfigurationError(
                             "HTTP response exceeds the maximum allowed size of 1 MB."
                         )
+                    response_body.extend(chunk)
 
                 body_bytes = bytes(response_body)
                 response_headers = dict(response.headers)
@@ -636,8 +773,14 @@ def _build_step_input(
         for edge in active_incoming
         if edge.source in node_outputs
     }
-    latest_source = active_incoming[-1].source
-    latest_output = upstream_outputs.get(latest_source, {})
+    latest_output = next(
+        (
+            upstream_outputs[node_id]
+            for node_id in reversed(graph.execution_order)
+            if node_id in upstream_outputs
+        ),
+        {},
+    )
 
     return True, {
         "trigger": dict(trigger_input),

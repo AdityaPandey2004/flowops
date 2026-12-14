@@ -322,6 +322,28 @@ class TestWorkflowDagValidation(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "duplicate_edge_id")
         self.assertEqual(ctx.exception.details["edge_id"], "same-id")
 
+    def test_generated_edge_ids_cannot_collide_with_explicit_ids(self) -> None:
+        nodes = [
+            make_node("a", "trigger"),
+            make_node("b", "delay"),
+            make_node("c", "trigger"),
+            make_node("d", "delay"),
+        ]
+        implicit_first = make_edge("a", "b")
+        implicit_first.pop("id")
+        implicit_last = make_edge("c", "d")
+        implicit_last.pop("id")
+
+        edge_sets = (
+            [implicit_first, make_edge("c", "d", edge_id="e-a-b-0")],
+            [make_edge("a", "b", edge_id="e-c-d-1"), implicit_last],
+        )
+        for edges in edge_sets:
+            with self.subTest(edges=edges):
+                with self.assertRaises(WorkflowValidationError) as ctx:
+                    validate_and_sort_workflow({"nodes": nodes, "edges": edges})
+                self.assertEqual(ctx.exception.code, "duplicate_edge_id")
+
     def test_condition_node_invalid_source_handle_rejected(self) -> None:
         for bad_handle in (None, "maybe", "TRUE", ""):
             with self.subTest(source_handle=bad_handle):

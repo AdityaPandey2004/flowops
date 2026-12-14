@@ -98,6 +98,18 @@ def update_workflow(
 
     updates = data.model_dump(exclude_unset=True)
 
+    non_nullable_fields = {"name", "definition", "is_active"}
+    null_fields = sorted(
+        field
+        for field, value in updates.items()
+        if field in non_nullable_fields and value is None
+    )
+    if null_fields:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Fields cannot be null: {', '.join(null_fields)}.",
+        )
+
     for field, value in updates.items():
         setattr(workflow, field, value)
 

@@ -444,6 +444,11 @@ class TestWebhooksApi(unittest.TestCase):
     def test_body_limit_is_enforced_without_content_length(self) -> None:
         limit = 1024
 
+        single_oversized_chunk = _FakeRequest([b"x" * (limit + 1)])
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(_read_limited_body(single_oversized_chunk, limit))
+        self.assertEqual(ctx.exception.status_code, 413)
+
         too_large = _FakeRequest([b"a" * 600, b"b" * 600])
         with self.assertRaises(HTTPException) as ctx:
             asyncio.run(_read_limited_body(too_large, limit))
@@ -461,6 +466,25 @@ class TestWebhooksApi(unittest.TestCase):
 
         ok = _FakeRequest([b"{", b"}"])
         self.assertEqual(asyncio.run(_read_limited_body(ok, limit)), b"{}")
+
+    def test_workflow_update_rejects_null_for_non_nullable_fields(self) -> None:
+        headers, workflow_id, _, _ = self._setup_webhook()
+
+        for field in ("name", "definition", "is_active"):
+            with self.subTest(field=field):
+                response = self.client.put(
+                    f"/api/v1/workflows/{workflow_id}",
+                    headers=headers,
+                    json={field: None},
+                )
+                self.assertEqual(response.status_code, 422)
+
+        workflow = self.client.get(
+            f"/api/v1/workflows/{workflow_id}",
+            headers=headers,
+        ).json()
+        self.assertEqual(workflow["name"], "Webhook Test Flow")
+        self.assertTrue(workflow["is_active"])
 
     # ---- 13: failures persisted ----------------------------------------
 

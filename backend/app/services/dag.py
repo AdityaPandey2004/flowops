@@ -281,6 +281,13 @@ def _validate_edges(
         raw_id = raw_edge.get("id")
         if raw_id is None:
             edge_id = f"e-{source}-{target}-{index}"
+            if edge_id in seen_edge_ids:
+                raise WorkflowValidationError(
+                    f"Duplicate edge id '{edge_id}'.",
+                    code="duplicate_edge_id",
+                    details={"index": index, "edge_id": edge_id},
+                )
+            seen_edge_ids.add(edge_id)
         elif isinstance(raw_id, str) and raw_id and raw_id == raw_id.strip():
             if raw_id in seen_edge_ids:
                 raise WorkflowValidationError(

@@ -83,11 +83,10 @@ async def _read_limited_body(request: Request, limit: int) -> bytes:
             raise too_large
 
     body = bytearray()
-
     async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > limit:
+        if len(body) + len(chunk) > limit:
             raise too_large
+        body.extend(chunk)
 
     return bytes(body)
 
